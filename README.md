@@ -4,7 +4,7 @@ Rust Mod Studio builds and packages mods for Command & Conquer: Red Alert 3. It 
 
 ## Install
 
-1. On 64-bit Windows with Red Alert 3 and its Mod SDK installed, download `RustModStudioSetup.exe` from the [Setup release](https://github.com/rxzz0/RustModStudio/releases/tag/setup).
+1. On 64-bit Windows, install Red Alert 3, the Red Alert 3 Mod SDK, and Bibber's SDK Expansion. Then download `RustModStudioSetup.exe` from the [Setup release](https://github.com/rxzz0/RustModStudio/releases/tag/setup).
 2. Run setup. If setup cannot find the SDK, choose the root folder containing `Mods` and `Tools`.
 3. Open `RustModStudio.exe` from the SDK root.
 
