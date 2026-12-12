@@ -10,7 +10,7 @@ Rust Mod Studio builds and packages mods for Command & Conquer: Red Alert 3. It 
 
 Setup installs Studio in the SDK root, `BinaryAssetBuilderRA3.exe` in `Tools`, and reference placeholders in `Art`. It replaces matching installed files. The original EA Mod Studio can still run alongside it.
 
-The standalone Studio download is available for manual replacement. A manual installation also needs the compiler in `Tools` and the SDK Art placeholders supplied by setup.
+For manual installation, download [RustModStudio.exe](https://github.com/rxzz0/RustModStudio/releases/tag/studio-v1.0.0), [the compiler](https://github.com/rxzz0/BinaryAssetBuilder-Red-Alert-3/releases/latest), and optionally [the Art placeholders](https://github.com/rxzz0/BinaryAssetBuilder-Red-Alert-3/releases/tag/art-placeholders) if your SDK needs them. Put Studio in the SDK root and the compiler in `Tools`. Extract `Art.zip` into the SDK root so its `Art` folder merges with the SDK's.
 
 ## Build a mod
 
@@ -22,7 +22,7 @@ To include existing archives, create a `Bigs` folder inside your mod, such as `M
 
 **Build Log** shows live progress. **Error Log** groups diagnostics. Use **Log History** to search and export saved logs. **Settings** includes Default and Red Alert 3 styles, Light and Dark modes, font size, map folders, and a release checker.
 
-In Settings, **Check for Updates** checks the Studio and standalone compiler releases. If an update is available, **Update** verifies the release downloads, installs each newer executable, and reopens Studio.
+In Settings, **Check for Updates** checks the latest Studio installer and compiler versions. **Update** verifies the standalone downloads, replaces the newer executables, and reopens Studio. If you installed the first 1.0 package before these downloads were split, rerun the current installer or replace Studio with the standalone EXE once to get the updated updater.
 
 ## Work in progress
 

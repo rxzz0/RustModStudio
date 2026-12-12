@@ -7,16 +7,30 @@
     $changed = @()
     $lock = $null
 
-    function Get-ReleaseAsset($repository, $tag, $name, $destination) {
-        if ($tag -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid release version: $tag" }
+    function Get-ReleaseAsset($repository, $version, $name, $destination) {
+        if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid release version: $version" }
         $headers = @{ Accept = 'application/vnd.github+json' }
-        $api = "https://api.github.com/repos/rxzz0/$repository/releases/tags/v$tag"
-        $release = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 20
+        $api = "https://api.github.com/repos/rxzz0/$repository/releases/tags"
+        $tag = "v$version"
+        if ($repository -eq 'RustModStudio') {
+            # The installer release announces the version. The standalone EXE has its own tag.
+            $appTag = "studio-v$version"
+            try {
+                $release = Invoke-RestMethod -Uri "$api/$appTag" -Headers $headers -TimeoutSec 20
+                $tag = $appTag
+            } catch {
+                if ($_.Exception.Response.StatusCode -ne 404) { throw }
+                # Releases before the split carried the EXE beside the installer.
+            }
+        }
+        if ($tag -eq "v$version") {
+            $release = Invoke-RestMethod -Uri "$api/$tag" -Headers $headers -TimeoutSec 20
+        }
         $asset = @($release.assets | Where-Object { $_.name -ceq $name })
-        $url = "https://github.com/rxzz0/$repository/releases/download/v$tag/$name"
-        if ($asset.Count -ne 1 -or $asset[0].browser_download_url -cne $url -or
+        $url = "https://github.com/rxzz0/$repository/releases/download/$tag/$name"
+        if ($release.tag_name -cne $tag -or $asset.Count -ne 1 -or $asset[0].browser_download_url -cne $url -or
             $asset[0].digest -notmatch '^sha256:([a-fA-F0-9]{64})$') {
-            throw "Release v$tag is missing a verifiable $name."
+            throw "Release $tag is missing a verifiable $name."
         }
         $expectedHash = $Matches[1]
         Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $destination -TimeoutSec 180
