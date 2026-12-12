@@ -1,0 +1,31 @@
+# Track only source, documentation, and build or test inputs.
+/*
+!/.gitignore
+!/.gitattributes
+!/Cargo.toml
+!/Cargo.lock
+!/LICENSE
+!/README.md
+!/src/
+!/*.rs
+!/assets/
+/assets/*
+!/assets/studio-emblem.png
+!/assets/red-alert-3/
+/assets/red-alert-3/*
+!/assets/red-alert-3/wallpaper.png
+
+# Local output and editor files
+**/target/
+**/buildlogs/
+**/tester/
+**/.codex/
+**/.agents/
+**/.vscode/
+**/.idea/
+**/graphify-out/
+*.exe
+*.dll
+*.pdb
+*.log
+*.tmp
