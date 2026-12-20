@@ -15,14 +15,14 @@ For manual installation, download [RustModStudio.exe](https://github.com/rxzz0/R
 ## Build a mod
 
 1. Select the mod and enable the build stages you need. Studio can compile AptUI, global and static data, build maps, merge precompiled assets, and fix linked assets.
-2. Enable **Create BIG Files** and **Create Skudef Files** to package the mod for the game. Click **Build**.
+2. Enable **Create BIG Files** and **Create Skudef Files** to package the mod for the game. Click **Build**. Studio packs the BIG files with `Tools\make-big.exe`.
 3. Check **Build Log** for progress and the final output paths. The usual destination is `Documents\Red Alert 3\Mods\[ModName]`.
 
 To include existing archives, create a `Bigs` folder inside your mod, such as `Mods/MyMod/Bigs`. Put your `.big` files in it and enable **Include BIG Files**. Studio copies them as named. Enable **Create Skudef Files** to load the copied archives in game.
 
 **Build Log** shows live progress. **Error Log** groups diagnostics. Use **Log History** to search and export saved logs. **Settings** includes Default and Red Alert 3 styles, Light and Dark modes, font size, map folders, and a release checker.
 
-In Settings, **Check for Updates** checks the latest standalone Studio and compiler versions. **Update** verifies the downloads, replaces the newer executables, and reopens Studio.
+Studio checks the latest standalone Studio, compiler and make-big versions once at startup and shows a notice when a newer release is available. In Settings, **Check for Updates** checks again. **Update** verifies the downloads, replaces the newer executables, and reopens Studio.
 
 ## Work in progress
 

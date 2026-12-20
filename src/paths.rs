@@ -7,6 +7,10 @@ pub fn compiler(sdk: &Path) -> PathBuf {
     sdk.join("Tools/BinaryAssetBuilderRA3.exe")
 }
 
+pub fn make_big(sdk: &Path) -> PathBuf {
+    sdk.join("Tools/make-big.exe")
+}
+
 pub fn compiler_command(executable: &Path) -> io::Result<Command> {
     if !executable.is_file() {
         return Err(io::Error::new(

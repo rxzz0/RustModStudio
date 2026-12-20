@@ -4,14 +4,14 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf, absolute};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -303,6 +303,7 @@ struct Runner<'a> {
     source_report: PathBuf,
     options: Options,
     compiler: PathBuf,
+    make_big: PathBuf,
     cancel: &'a Cancellation,
 }
 
@@ -353,6 +354,13 @@ impl<'a> Runner<'a> {
         }
         .join(&request.mod_name);
         let compiler = paths::compiler(&sdk);
+        let make_big = paths::make_big(&sdk);
+        if request.options.big && !make_big.is_file() {
+            return Err(io::Error::other(format!(
+                "make-big.exe missing at {}. Creating BIG files needs it. Install it with Check for Updates in Settings.",
+                make_big.display()
+            )));
+        }
         Ok(Self {
             sdk,
             mod_name: request.mod_name,
@@ -371,6 +379,7 @@ impl<'a> Runner<'a> {
             logs,
             options: request.options,
             compiler,
+            make_big,
             cancel,
         })
     }
@@ -601,10 +610,6 @@ impl<'a> Runner<'a> {
                 .as_nanos()
         ));
         fs::create_dir(&stage)?;
-        let archives = [
-            ("pack-big", self.built_mod.as_path(), streams.as_str()),
-            ("pack-misc-big", self.mod_root.as_path(), misc.as_str()),
-        ];
         let mut outputs = Vec::new();
         let prepare = (|| {
             if self.options.include_big_files {
@@ -630,28 +635,48 @@ impl<'a> Runner<'a> {
             let included_count = outputs.len();
             if self.options.big {
                 self.step(Step::Big, log, |log| {
-                    for (command, input, name) in archives {
-                        if command == "pack-big" && !input.try_exists()? {
-                            continue;
-                        }
-                        self.compiler(
-                            log,
-                            command,
-                            input,
-                            &[
-                                ("--output", &stage.join(name)),
-                                ("--reuse", &self.install.join(name)),
-                            ],
-                            &[],
-                        )?;
+                    let mut packed = |log: &mut BuildLog<'_>, name: &str| {
                         if stage.join(name).is_file() || self.install.join(name).is_file() {
                             if !self.options.detailed {
                                 log.line(name)?;
                             }
                             outputs.push(name.to_owned());
                         }
+                        Ok::<_, io::Error>(())
+                    };
+                    if self.built_mod.try_exists()? {
+                        let input = [OsStr::new("-x:*.asset"), self.built_mod.as_os_str()];
+                        self.make_big(log, &input, &stage.join(&streams))?;
                     }
-                    Ok(())
+                    packed(log, &streams)?;
+                    if self.lists_misc_big()? {
+                        // The compiler picks Misc and map folder files in EA order; make-big packs them.
+                        let list = stage.join("misc-files.txt");
+                        self.compiler(
+                            log,
+                            "list-misc-big",
+                            &self.mod_root,
+                            &[("--output", &list)],
+                            &[],
+                        )?;
+                        if list.is_file() {
+                            let mut option = OsString::from("-l:");
+                            option.push(&list);
+                            self.make_big(log, &[&option], &stage.join(&misc))?;
+                        }
+                    } else {
+                        log.line(
+                            "This compiler cannot list Misc.big files for make-big, so it packs Misc.big itself. Use Check for Updates in Settings once a newer compiler is available.",
+                        )?;
+                        self.compiler(
+                            log,
+                            "pack-misc-big",
+                            &self.mod_root,
+                            &[("--output", &stage.join(&misc))],
+                            &[],
+                        )?;
+                    }
+                    packed(log, &misc)
                 })?;
             }
             if self.options.skudef {
@@ -723,6 +748,69 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
+    /// Runs the SDK's make-big.exe. It reads no cancellation input, so a cancel stops it.
+    fn make_big(&self, log: &mut BuildLog<'_>, input: &[&OsStr], output: &Path) -> io::Result<()> {
+        self.check_cancel()?;
+        let mut output_option = OsString::from("-o:");
+        output_option.push(output);
+        let mut command = paths::compiler_command(&self.make_big)?;
+        command
+            .arg("-f")
+            .args(input)
+            .arg(&output_option)
+            .current_dir(&self.sdk)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if self.options.detailed {
+            let arguments = command
+                .get_args()
+                .map(OsStr::to_string_lossy)
+                .collect::<Vec<_>>()
+                .join(" ");
+            log.line(format!(
+                "Command Line: {} {arguments}",
+                self.make_big.display()
+            ))?;
+        }
+        let mut child = command.spawn()?;
+        // shortcut: make-big prints a line or two, so its pipes cannot fill before it exits.
+        let status = loop {
+            if self.cancel.requested() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut text = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut text)?;
+        child.stderr.take().unwrap().read_to_string(&mut text)?;
+        let text = text.trim();
+        if !status.success() {
+            return Err(io::Error::other(format!(
+                "make-big exited with {status}. {text}"
+            )));
+        }
+        if self.options.detailed {
+            for line in text.lines() {
+                log.line(line)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Compilers released before `list-misc-big` (1.0.0 and 1.0.1) still have `pack-misc-big`.
+    fn lists_misc_big(&self) -> io::Result<bool> {
+        let output = paths::compiler_command(&self.compiler)?
+            .arg("--help")
+            .output()?;
+        Ok(String::from_utf8_lossy(&output.stdout).contains("list-misc-big"))
+    }
+
     fn compiler(
         &self,
         log: &mut BuildLog<'_>,
@@ -745,10 +833,8 @@ impl<'a> Runner<'a> {
             command.arg("--game-data").arg(data);
         }
         command.args(flags);
-        let show_summaries = matches!(
-            name,
-            "merge-assets" | "fix-assets" | "compile-maps-sdk"
-        ) || (self.options.detailed && matches!(name, "pack-big" | "pack-misc-big"));
+        let show_summaries = matches!(name, "merge-assets" | "fix-assets" | "compile-maps-sdk")
+            || (self.options.detailed && matches!(name, "list-misc-big" | "pack-misc-big"));
         command
             .current_dir(&self.sdk)
             .env("BAB_LIVE_BUILDLOG", "1")

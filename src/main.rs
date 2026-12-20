@@ -83,7 +83,11 @@ fn launch() -> eframe::Result {
     eframe::run_native(
         TITLE,
         options,
-        Box::new(move |context| Ok(Box::new(Studio::new(context, &artwork)))),
+        Box::new(move |context| {
+            let mut studio = Studio::new(context, &artwork);
+            studio.update_check.start(&context.egui_ctx, true);
+            Ok(Box::new(studio))
+        }),
     )
 }
 
@@ -1103,6 +1107,7 @@ impl eframe::App for Studio {
         {
             self.map_folders = None;
         }
+        self.update_check.notice(context, self.active.is_none());
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1168,7 +1173,7 @@ fn documentation(ui: &mut Ui, colors: Colors) {
                 ("Fix Assets", "Resolves linked references, including WorldBuilder models such as civilian structures, and prepares level-of-detail streams."),
                 ("Build Maps", r"Rebuilds maps with source XML and replaces the generated map stream after a successful compile. Merge Assets includes loose archives from each map’s Assets folder. Fix Assets applies WorldBuilder links and hashes. Use Map Folders in Settings to add custom folders. Create BIG Files puts the maps under data\maps\official in Misc.big."),
                 ("Include BIG Files", r"Create Mods\[ModName]\Bigs and put your existing .big archives directly inside. Studio copies them into the finished mod folder under their original names. Enable Create Skudef Files to load them in game."),
-                ("Create BIG Files", r"Creates [ModName]_[ModVersion]_Streams.big for compiled streams and [ModName]_[ModVersion]_Misc.big for Misc files and maps in Documents\Red Alert 3\Mods\[ModName]."),
+                ("Create BIG Files", r"Creates [ModName]_[ModVersion]_Streams.big for compiled streams and [ModName]_[ModVersion]_Misc.big for Misc files and maps in Documents\Red Alert 3\Mods\[ModName]. Tools\make-big.exe packs both archives."),
                 ("Create Skudef Files", "Writes the list of BIG archives the game loads. The Skudef lets the Game Browser recognize the mod."),
                 ("Show Detailed Buildlog", "Shows individual asset and stream diagnostics in the live and saved build logs."),
                 ("Launch Game After Build", "Starts Red Alert 3 with the mod after a successful build. Requires Create Skudef Files. Enable Windowed Mode in Settings to start with -win."),

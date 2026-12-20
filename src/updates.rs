@@ -6,14 +6,20 @@ use std::sync::mpsc;
 
 const STUDIO: &str = "https://github.com/rxzz0/RustModStudio";
 const COMPILER: &str = "https://github.com/rxzz0/BinaryAssetBuilder-Red-Alert-3";
+const MAKE_BIG: &str = "https://github.com/rxzz0/make-big";
 const STUDIO_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Studio, compiler and make-big, in this order.
+type Releases = [Result<Option<String>, String>; 3];
 
 #[derive(Default)]
 pub struct Check {
-    pending: Option<mpsc::Receiver<[Result<Option<String>, String>; 2]>>,
-    results: Option<[Result<Option<String>, String>; 2]>,
+    pending: Option<mpsc::Receiver<Releases>>,
+    results: Option<Releases>,
     installing: Option<mpsc::Receiver<io::Result<()>>>,
     install_error: Option<String>,
+    announce: bool,
+    notice: bool,
 }
 
 impl Check {
@@ -41,7 +47,27 @@ impl Check {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, idle: bool) {
+    /// Checks the latest releases in the background. With `announce`, a newer release opens
+    /// the update notice; a failed check stays quiet.
+    pub fn start(&mut self, context: &egui::Context, announce: bool) {
+        let (send, receive) = mpsc::channel();
+        let context = context.clone();
+        self.pending = Some(receive);
+        self.results = None;
+        self.install_error = None;
+        self.announce = announce;
+        std::thread::spawn(move || {
+            let result = [
+                status(STUDIO, STUDIO_VERSION),
+                compiler_status(),
+                make_big_status(),
+            ];
+            let _ = send.send(result);
+            context.request_repaint();
+        });
+    }
+
+    fn poll(&mut self) {
         if let Some(result) = self
             .pending
             .as_ref()
@@ -49,7 +75,76 @@ impl Check {
         {
             self.pending = None;
             self.results = Some(result);
+            self.notice = self.announce && self.updates().is_some();
         }
+    }
+
+    /// The newer release tags, when every check succeeded and at least one found an update.
+    fn updates(&self) -> Option<[Option<String>; 3]> {
+        let releases = self.results.as_ref()?;
+        (releases.iter().all(Result::is_ok)
+            && releases
+                .iter()
+                .any(|release| matches!(release, Ok(Some(_)))))
+        .then(|| releases.clone().map(Result::unwrap))
+    }
+
+    fn install(&mut self, context: &egui::Context, tags: [Option<String>; 3]) {
+        let context = context.clone();
+        let (send, receive) = mpsc::channel();
+        self.installing = Some(receive);
+        self.install_error = None;
+        std::thread::spawn(move || {
+            let _ = send.send(prepare_update(tags));
+            context.request_repaint();
+        });
+    }
+
+    /// Shows the notice the startup check opens while a newer release is available.
+    pub fn notice(&mut self, context: &egui::Context, idle: bool) {
+        self.poll();
+        let Some(tags) = self.updates().filter(|_| self.notice) else {
+            return;
+        };
+        let dialog = egui::Modal::new(egui::Id::new("update notice")).show(context, |ui| {
+            ui.set_width(420.0);
+            ui.heading("Updates available");
+            for (name, tag) in [
+                ("Rust Mod Studio", &tags[0]),
+                ("Rust Binary Asset Builder", &tags[1]),
+                ("make-big", &tags[2]),
+            ] {
+                if let Some(tag) = tag {
+                    ui.label(format!("{name} {tag} is available."));
+                }
+            }
+            if self.installing() {
+                ui.label("Preparing updates…");
+            } else if !idle {
+                ui.label("Update after the build finishes, or later from Settings.");
+            }
+            if let Some(error) = &self.install_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            ui.horizontal(|ui| {
+                let update = ui
+                    .add_enabled(idle && !self.installing(), egui::Button::new("Update"))
+                    .clicked();
+                (update, ui.button("Later").clicked())
+            })
+            .inner
+        });
+        let (update, later) = dialog.inner;
+        if update {
+            self.install(context, tags);
+        }
+        if later || dialog.should_close() {
+            self.notice = false;
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, idle: bool) {
+        self.poll();
         let version = STUDIO_VERSION.strip_suffix(".0").unwrap_or(STUDIO_VERSION);
         let row_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
@@ -66,36 +161,14 @@ impl Check {
                     )
                     .clicked()
                 {
-                    let (send, receive) = mpsc::channel();
-                    let context = ui.ctx().clone();
-                    self.pending = Some(receive);
-                    self.results = None;
-                    self.install_error = None;
-                    std::thread::spawn(move || {
-                        let result = [status(STUDIO, STUDIO_VERSION), compiler_status()];
-                        let _ = send.send(result);
-                        context.request_repaint();
-                    });
+                    self.start(ui.ctx(), false);
                 }
-                if let Some(releases) = &self.results {
-                    if releases.iter().all(Result::is_ok)
-                        && releases
-                            .iter()
-                            .any(|release| matches!(release, Ok(Some(_))))
-                        && ui
-                            .add_enabled(idle && !self.installing(), egui::Button::new("Update"))
-                            .clicked()
-                    {
-                        let tags = releases.clone().map(Result::unwrap);
-                        let context = ui.ctx().clone();
-                        let (send, receive) = mpsc::channel();
-                        self.installing = Some(receive);
-                        self.install_error = None;
-                        std::thread::spawn(move || {
-                            let _ = send.send(prepare_update(tags));
-                            context.request_repaint();
-                        });
-                    }
+                if let Some(tags) = self.updates()
+                    && ui
+                        .add_enabled(idle && !self.installing(), egui::Button::new("Update"))
+                        .clicked()
+                {
+                    self.install(ui.ctx(), tags);
                 }
             },
         );
@@ -103,7 +176,7 @@ impl Check {
             ui.label("Preparing updates…");
         } else if self.pending.is_some() {
             ui.label("Checking for updates…");
-        } else if let Some([studio, compiler]) = &self.results {
+        } else if let Some([studio, compiler, make_big]) = &self.results {
             ui.hyperlink_to(
                 format!("Rust Binary Asset Builder: {}", status_label(compiler)),
                 format!("{COMPILER}/releases"),
@@ -111,6 +184,10 @@ impl Check {
             ui.hyperlink_to(
                 format!("Rust Mod Studio: {}", status_label(studio)),
                 format!("{STUDIO}/releases"),
+            );
+            ui.hyperlink_to(
+                format!("make-big: {}", status_label(make_big)),
+                format!("{MAKE_BIG}/releases"),
             );
         }
         if let Some(error) = &self.install_error {
@@ -138,21 +215,43 @@ fn status_label(status: &Result<Option<String>, String>) -> String {
 fn compiler_status() -> Result<Option<String>, String> {
     let sdk = crate::paths::sdk_root().map_err(|error| error.to_string())?;
     let compiler = crate::paths::compiler(&sdk);
-    let installed = if compiler.is_file() {
-        let output = hidden_command(&compiler)
+    tool_status(COMPILER, &compiler, "Rust Binary Asset Builder ", "")
+}
+
+fn make_big_status() -> Result<Option<String>, String> {
+    let sdk = crate::paths::sdk_root().map_err(|error| error.to_string())?;
+    // make-big 1.0.0 predates --version.
+    tool_status(
+        MAKE_BIG,
+        &crate::paths::make_big(&sdk),
+        "make-big ",
+        "1.0.0",
+    )
+}
+
+/// The latest release when it is newer than the installed tool. A missing tool is older than
+/// any release; one that prints no version counts as `unversioned`.
+fn tool_status(
+    repo: &str,
+    executable: &Path,
+    prefix: &str,
+    unversioned: &str,
+) -> Result<Option<String>, String> {
+    let installed = if executable.is_file() {
+        let output = hidden_command(executable)
             .arg("--version")
             .output()
             .map_err(|error| error.to_string())?;
         String::from_utf8_lossy(&output.stdout)
             .trim()
-            .strip_prefix("Rust Binary Asset Builder ")
+            .strip_prefix(prefix)
             .filter(|value| output.status.success() && version(value).is_some())
-            .unwrap_or_default()
+            .unwrap_or(unversioned)
             .to_owned()
     } else {
         String::new()
     };
-    status(COMPILER, &installed)
+    status(repo, &installed)
 }
 
 fn hidden_command(executable: &Path) -> Command {
@@ -167,7 +266,7 @@ fn hidden_command(executable: &Path) -> Command {
 }
 
 #[cfg(windows)]
-fn prepare_update([studio, compiler]: [Option<String>; 2]) -> io::Result<()> {
+fn prepare_update([studio, compiler, make_big]: [Option<String>; 3]) -> io::Result<()> {
     use std::{fs, io::Write, thread, time};
 
     let windows =
@@ -189,6 +288,7 @@ fn prepare_update([studio, compiler]: [Option<String>; 2]) -> io::Result<()> {
             .env("RMS_UPDATE_STUDIO_EXE", &studio_exe)
             .env("RMS_UPDATE_STUDIO_TAG", studio.unwrap_or_default())
             .env("RMS_UPDATE_COMPILER_TAG", compiler.unwrap_or_default())
+            .env("RMS_UPDATE_MAKE_BIG_TAG", make_big.unwrap_or_default())
             .env("RMS_UPDATE_PARENT", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -223,7 +323,7 @@ fn prepare_update([studio, compiler]: [Option<String>; 2]) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn prepare_update(_: [Option<String>; 2]) -> io::Result<()> {
+fn prepare_update(_: [Option<String>; 3]) -> io::Result<()> {
     Err(io::Error::other("Updates are available on Windows."))
 }
 
@@ -277,4 +377,68 @@ fn version(text: &str) -> Option<(u32, u32, u32)> {
         minor.parse().ok()?,
         patch.parse().ok()?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown_text(check: &mut Check) -> Vec<String> {
+        let context = egui::Context::default();
+        // A new window measures itself in its first frame and paints in the next.
+        let _ = context.run(egui::RawInput::default(), |context| {
+            check.notice(context, true)
+        });
+        let output = context.run(egui::RawInput::default(), |context| {
+            check.notice(context, true)
+        });
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn startup_notice_shows_only_found_updates() {
+        let (send, receive) = mpsc::channel();
+        let mut check = Check {
+            pending: Some(receive),
+            announce: true,
+            ..Check::default()
+        };
+        send.send([Ok(Some("9.9.9".into())), Ok(None), Ok(Some("1.0.1".into()))])
+            .unwrap();
+        let text = shown_text(&mut check);
+        assert!(
+            text.iter()
+                .any(|line| line == "Rust Mod Studio 9.9.9 is available.")
+        );
+        assert!(
+            !text
+                .iter()
+                .any(|line| line.starts_with("Rust Binary Asset Builder"))
+        );
+
+        for releases in [
+            [Ok(None), Ok(None), Ok(None)],
+            [Ok(None), Ok(None), Err("Could not check.".into())],
+        ] {
+            let (send, receive) = mpsc::channel();
+            let mut check = Check {
+                pending: Some(receive),
+                announce: true,
+                ..Check::default()
+            };
+            send.send(releases).unwrap();
+            assert!(
+                !shown_text(&mut check)
+                    .iter()
+                    .any(|line| line == "Updates available")
+            );
+        }
+    }
 }

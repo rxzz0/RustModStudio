@@ -57,6 +57,7 @@
         $files = @(
             @{ Repo = 'RustModStudio'; Tag = $env:RMS_UPDATE_STUDIO_TAG; Name = 'RustModStudio.exe'; Target = $studio }
             @{ Repo = 'BinaryAssetBuilder-Red-Alert-3'; Tag = $env:RMS_UPDATE_COMPILER_TAG; Name = 'BinaryAssetBuilderRA3.exe'; Target = (Join-Path $sdk 'Tools\BinaryAssetBuilderRA3.exe') }
+            @{ Repo = 'make-big'; Tag = $env:RMS_UPDATE_MAKE_BIG_TAG; Name = 'make-big.exe'; Target = (Join-Path $sdk 'Tools\make-big.exe') }
         ) | Where-Object { $_.Tag }
         foreach ($file in $files) {
             $file.Download = Join-Path $stage $file.Name
